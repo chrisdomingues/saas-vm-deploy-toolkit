@@ -109,6 +109,17 @@ echo "=== A criar diretórios ==="
 mkdir -p "$PROJECT_DIR"/{secrets,static,media}
 chmod 700 "$PROJECT_DIR/secrets"
 
+# nginx corre como "www-data", não como o deploy user — sem isto, a home do
+# deploy user (tipicamente 750 por omissão, sem acesso de "outros") bloqueia
+# o www-data logo no primeiro diretório, antes de sequer chegar a static/,
+# e todos os estáticos voltam 403. "o+x" na home só permite ATRAVESSAR um
+# caminho já conhecido, não lista o conteúdo (ls ~ continua a falhar para
+# outros utilizadores) — não expõe nada que não seja explicitamente servido
+# a seguir. "secrets/" fica de fora de propósito, continua 700.
+chmod o+x "$HOME"
+chmod o+x "$PROJECT_DIR"
+chmod o+rx "$PROJECT_DIR/static" "$PROJECT_DIR/media"
+
 # Renderiza um template substituindo todos os <CHAVE> presentes em VALUES.
 # Placeholders que não estejam em VALUES (ex. <container>, <comando-django-1>
 # no cron-vm.template) ficam de propósito por preencher — não são

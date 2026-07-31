@@ -25,8 +25,8 @@ echo "== 1/6 Atualizar pacotes =="
 apt-get update -qq
 apt-get upgrade -y -qq
 
-echo "== 2/6 Utilitários base (git, ufw, unattended-upgrades) =="
-apt-get install -y -qq ca-certificates curl gnupg ufw unattended-upgrades git
+echo "== 2/6 Utilitários base (git, nano, ufw, unattended-upgrades) =="
+apt-get install -y -qq ca-certificates curl gnupg ufw unattended-upgrades git nano
 
 echo "== 3/6 Docker Engine + compose plugin =="
 if command -v docker > /dev/null 2>&1; then
