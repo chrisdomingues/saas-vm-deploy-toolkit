@@ -65,7 +65,7 @@ if [ "$RECONFIGURE" -eq 0 ] && [ -f "$CONF_FILE" ]; then
     source "$CONF_FILE"
     for key in PROJECT DOMAIN ROOT_DOMAIN GCP_PROJECT_ID IMAGE_GCP_PROJECT_ID ARTIFACT_REPO \
                COMPONENT REGION APP_PORT APP_PORT_ALT HEALTH_PATH SERVICE_NAME \
-               BACKUP_BUCKET POSTGRES_PASSWORD SECRET_KEY; do
+               BACKUP_BUCKET STATIC_ROOT_NAME POSTGRES_PASSWORD SECRET_KEY; do
         VALUES["$key"]="${!key}"
     done
 else
@@ -88,6 +88,7 @@ else
     ask REGION "Região GCP (Artifact Registry + bucket de backups)" "us-east1"
     ask APP_PORT "Porta principal da app" "8000"
     ask APP_PORT_ALT "Porta alternada (zero-downtime)" "8001"
+    ask STATIC_ROOT_NAME "Nome do STATIC_ROOT dentro do container Django (ver settings.py — 'static' ou 'staticfiles' são ambos comuns, têm de bater certo)" "staticfiles"
     ask HEALTH_PATH "Path de health check" "/"
     ask SERVICE_NAME "Nome do serviço no docker-compose" "api"
     ask BACKUP_BUCKET "Nome do bucket Cloud Storage para backups" "${PROJECT}-backups"
@@ -224,6 +225,7 @@ echo "=== A gravar configuração para reexecuções futuras ==="
     echo "HEALTH_PATH=${VALUES[HEALTH_PATH]}"
     echo "SERVICE_NAME=${VALUES[SERVICE_NAME]}"
     echo "BACKUP_BUCKET=${VALUES[BACKUP_BUCKET]}"
+    echo "STATIC_ROOT_NAME=${VALUES[STATIC_ROOT_NAME]}"
     echo "POSTGRES_PASSWORD=${VALUES[POSTGRES_PASSWORD]}"
     echo "SECRET_KEY=${VALUES[SECRET_KEY]}"
 } > "$CONF_FILE"

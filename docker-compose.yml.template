@@ -41,8 +41,15 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:<APP_PORT>:8000"
+    # "./static" no host tem sempre este nome (é o que o nginx serve, ver
+    # nginx-vm.conf.template) — mas o STATIC_ROOT *dentro* do container varia
+    # de projeto para projeto ("static" ou "staticfiles" são ambos comuns).
+    # <STATIC_ROOT_NAME> é perguntado pelo wizard exatamente por isso: sem
+    # bater certo com o STATIC_ROOT real do settings.py, o collectstatic
+    # escreve num caminho que não está montado no host e os estáticos ficam
+    # todos 404, mesmo com o container e o nginx corretos.
     volumes:
-      - ./static:/app/static
+      - ./static:/app/<STATIC_ROOT_NAME>
       - ./media:/app/media
       - ./secrets:/run/secrets:ro
     logging:
