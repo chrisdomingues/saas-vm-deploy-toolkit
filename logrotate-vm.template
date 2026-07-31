@@ -1,0 +1,31 @@
+# Rotação do log de cron do projeto. Renderizado por ./configure-project.sh e
+# instalado em /etc/logrotate.d/<PROJECT> (dono root:root, chmod 644). Não
+# precisa de entrada própria no cron — o Ubuntu já corre o logrotate
+# diariamente via cron.daily/systemd timer, para todos os ficheiros em
+# /etc/logrotate.d/.
+#
+# Nota sobre logs dos containers Docker: este ficheiro só cobre o log de cron
+# do host. Os logs dos containers (stdout/stderr do gunicorn/postgres) NÃO
+# devem ser rodados por logrotate — o driver json-file do Docker não lida bem
+# com ficheiros truncados externamente sem "copytruncate" e sem reiniciar o
+# container. Em vez disso, limitar o tamanho na origem, no
+# docker-compose.yml.template (já definido lá):
+#
+#   services:
+#     api:
+#       logging:
+#         driver: json-file
+#         options:
+#           max-size: "10m"
+#           max-file: "3"
+
+/var/log/<PROJECT>_cron.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    maxsize 50M
+    create 0644 root root
+}

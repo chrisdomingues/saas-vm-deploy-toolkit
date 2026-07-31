@@ -1,0 +1,40 @@
+# Crontab da VM para jobs periódicos do Django: jobs correm no host via
+# `docker exec` para dentro do container já em execução (não precisam de
+# instalar cron dentro da imagem, nem de outro container só para isso).
+#
+# Renderizado por ./configure-project.sh e instalado em /etc/cron.d/<PROJECT>
+# (dono root:root, chmod 644 — o ficheiro TEM de terminar com uma linha em
+# branco, senão o cron ignora a última linha).
+#
+# Os placeholders de comandos de negócio (<container>, <db_container>,
+# <comando-django-1>, <comando-django-2>) ficam por preencher de propósito —
+# são específicos de cada SaaS, não são infraestrutura, o wizard não
+# adivinha management commands. Preencher à mão depois de gerado.
+#
+# A rotação do log abaixo (/var/log/<PROJECT>_cron.log) é feita pelo
+# logrotate-vm.template em /etc/logrotate.d/<PROJECT> — o próprio sistema já
+# corre o logrotate diariamente (cron.daily/systemd timer), não é preciso
+# adicionar aqui nenhuma entrada extra só para rodar o log.
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Substituir <container> pelo nome real do container em execução (ver
+# "docker compose ps" — normalmente "<projeto>-<serviço>-1" ou
+# "<projeto>_<serviço>_1" consoante a versão do compose) e <comando-django>
+# pelos management commands reais do projeto.
+
+# Exemplo — job de negócio às 08:00
+0 8 * * * root docker exec <container> python manage.py <comando-django-1> >> /var/log/<PROJECT>_cron.log 2>&1
+
+# Exemplo — job de reconciliação a cada 5 minutos
+*/5 * * * * root docker exec <container> python manage.py <comando-django-2> >> /var/log/<PROJECT>_cron.log 2>&1
+
+# Backup diário completo da base de dados -> Cloud Storage.
+#
+# Nota: as variáveis $POSTGRES_USER/$POSTGRES_DB têm de ser expandidas DENTRO
+# do container (onde o compose já as define via env_file), não pelo cron do
+# host — por isso o "sh -c '...'" com aspas simples. Escrever
+# "docker exec <db_container> pg_dump -U $POSTGRES_USER ..." diretamente
+# falharia silenciosamente, porque o cron do host não tem essas variáveis.
+15 3 * * * root docker exec <db_container> sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > /tmp/<PROJECT>-$(date +\%F).sql.gz && gsutil cp /tmp/<PROJECT>-$(date +\%F).sql.gz gs://<BACKUP_BUCKET>/ && rm -f /tmp/<PROJECT>-$(date +\%F).sql.gz >> /var/log/<PROJECT>_cron.log 2>&1

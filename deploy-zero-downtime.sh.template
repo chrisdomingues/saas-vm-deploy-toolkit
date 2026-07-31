@@ -1,0 +1,97 @@
+#!/bin/bash
+# Deploy blue-green sem downtime.
+#
+# Lição real que motivou o polling em vez de um "sleep" fixo: uma primeira
+# versão deste tipo de script usava "sleep 30" antes de trocar o nginx para o
+# container novo, e causou um corte real em produção porque o container por
+# vezes ainda não estava pronto aos 30s (migração lenta, cold start do
+# gunicorn). A troca do nginx só deve acontecer depois de o health check
+# responder com sucesso — nunca por tempo fixo.
+#
+# Serve tanto para o primeiríssimo arranque do stack como para todos os
+# releases seguintes — não há um comando diferente para "a primeira vez".
+# O passo 2 usa "docker compose run" (sem --no-deps), que traz o "db" também
+# se ainda não existir, como qualquer dependência normal do compose.
+#
+# Executar via SSH, já dentro da VM, a partir do diretório do projeto
+# (<PROJECT_DIR>). Requer:
+#   - docker compose (plugin).
+#   - /usr/local/sbin/<PROJECT>-nginx-flip.sh instalado (ver
+#     nginx-flip.sh.template) e sudo NOPASSWD só sobre ESSE script — não sobre
+#     "sed"/"nginx" genéricos:
+#       <deploy_user> ALL=(ALL) NOPASSWD: /usr/local/sbin/<PROJECT>-nginx-flip.sh
+#   - a linha "proxy_pass http://127.0.0.1:<APP_PORT>; # ZERO_DOWNTIME_PORT" em
+#     <NGINX_CONF_PATH>, exatamente como no nginx-vm.conf.template.
+#
+# Renderizado por ./configure-project.sh para ~/<PROJECT>/deploy.sh.
+#
+# Uso: ./deploy.sh <tag-da-imagem>
+#   ex: ./deploy.sh v1.4.2
+
+set -euo pipefail
+
+# --- Configuração por projeto: preenchida pelo configure-project.sh --------
+PROJECT_DIR="<PROJECT_DIR>"          # ex: /home/<deploy_user>/<projeto>
+SERVICE="<SERVICE_NAME>"             # nome do serviço no docker-compose.yml, ex: api / web
+MAIN_PORT="<APP_PORT>"               # porta em produção agora, ex: 8000
+ALT_PORT="<APP_PORT_ALT>"            # porta alternada para o deploy, ex: 8001
+HEALTH_PATH="<HEALTH_PATH>"          # ex: /  ou  /healthz/
+NGINX_FLIP="/usr/local/sbin/<PROJECT>-nginx-flip.sh"
+MAX_WAIT_SECONDS=240
+POLL_INTERVAL_SECONDS=5
+# ----------------------------------------------------------------------------
+
+NEW_TAG="${1:?Uso: deploy.sh <tag-da-imagem>}"
+cd "$PROJECT_DIR"
+
+wait_healthy() {
+    local port="$1"
+    local waited=0
+    echo "A aguardar http://127.0.0.1:${port}${HEALTH_PATH} responder..."
+    while ! curl -sf "http://127.0.0.1:${port}${HEALTH_PATH}" > /dev/null; do
+        sleep "$POLL_INTERVAL_SECONDS"
+        waited=$((waited + POLL_INTERVAL_SECONDS))
+        if [ "$waited" -ge "$MAX_WAIT_SECONDS" ]; then
+            echo "ERRO: ${port} não respondeu em ${MAX_WAIT_SECONDS}s — abortando deploy." >&2
+            exit 1
+        fi
+    done
+    echo "OK — ${port} pronto após ${waited}s."
+}
+
+echo "== 1/6 Pull da imagem ${NEW_TAG} =="
+IMAGE_TAG="$NEW_TAG" docker compose pull "$SERVICE"
+
+echo "== 2/6 Subir ${SERVICE} novo na porta alternada ${ALT_PORT} =="
+# --service-ports NÃO é usado de propósito: reutilizaria o mesmo mapeamento de
+# porta do host já definido no docker-compose.yml para "$SERVICE" (a porta
+# principal, ainda ocupada pelo container em produção) e falharia com "port is
+# already allocated". Publicamos só a porta alternada, explicitamente. Sem
+# --no-deps de propósito: se "db" ainda não existir (primeiríssimo arranque),
+# este comando traz-o como traria qualquer "docker compose up" normal.
+IMAGE_TAG="$NEW_TAG" docker compose run -d --name "${SERVICE}_new" \
+    -p "127.0.0.1:${ALT_PORT}:8000" "$SERVICE"
+
+echo "== 3/6 Health check do container novo =="
+wait_healthy "$ALT_PORT"
+
+echo "== 4/6 Trocar nginx para a porta alternada =="
+sudo "$NGINX_FLIP" alt
+
+echo "== 5/6 Recriar o serviço principal já na nova imagem =="
+# O container "${SERVICE}_new" fica em execução até ao fim (não é removido
+# aqui) precisamente porque o nginx está a servir tráfego a partir dele desde
+# o passo 4 — matá-lo agora, antes do serviço principal estar de volta
+# saudável, criaria um corte real na janela entre os dois passos.
+IMAGE_TAG="$NEW_TAG" docker compose up -d --force-recreate --no-deps "$SERVICE"
+wait_healthy "$MAIN_PORT"
+
+echo "== 6/6 Repor nginx na porta principal =="
+sudo "$NGINX_FLIP" main
+
+echo "== Limpeza: remover o container temporário =="
+# Só agora, com o nginx já de volta à porta principal e o serviço principal
+# confirmado saudável, é seguro remover o container que serviu de ponte.
+docker rm -f "${SERVICE}_new"
+
+echo "Deploy de ${NEW_TAG} concluído sem downtime."

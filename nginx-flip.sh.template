@@ -1,0 +1,42 @@
+#!/bin/bash
+# Wrapper de root que faz UMA coisa só: troca a porta do proxy_pass em
+# <NGINX_CONF_PATH> entre <APP_PORT> (principal) e <APP_PORT_ALT> (alternada),
+# valida a config, e recarrega o nginx.
+#
+# Existe para o deploy-zero-downtime.sh.template poder correr com
+# "sudo /usr/local/sbin/<PROJECT>-nginx-flip.sh main|alt" em vez de ter
+# NOPASSWD diretamente sobre "sed"/"nginx" genéricos: "sed -i" sem restrição
+# de ficheiro alvo consegue editar QUALQUER ficheiro como root (ex.
+# /etc/shadow, /etc/sudoers), não só a config do nginx. Aqui o ficheiro alvo
+# está fixo no script (não vem de fora), por isso dar sudo sobre ESTE script
+# não dá controlo sobre "sed" em geral.
+#
+# Renderizado e instalado por ./configure-project.sh — não editar à mão os
+# placeholders <...>. Instalação (feita pelo wizard):
+#   sudo cp nginx-flip.sh.rendered /usr/local/sbin/<PROJECT>-nginx-flip.sh
+#   sudo chown root:root /usr/local/sbin/<PROJECT>-nginx-flip.sh
+#   sudo chmod 750 /usr/local/sbin/<PROJECT>-nginx-flip.sh
+
+set -euo pipefail
+
+NGINX_CONF_PATH="<NGINX_CONF_PATH>"
+MAIN_PORT="<APP_PORT>"
+ALT_PORT="<APP_PORT_ALT>"
+
+TARGET="${1:?Uso: $0 <main|alt>}"
+
+case "$TARGET" in
+    main)
+        sed -i "s/127\.0\.0\.1:${ALT_PORT}; # ZERO_DOWNTIME_PORT/127.0.0.1:${MAIN_PORT}; # ZERO_DOWNTIME_PORT/" "$NGINX_CONF_PATH"
+        ;;
+    alt)
+        sed -i "s/127\.0\.0\.1:${MAIN_PORT}; # ZERO_DOWNTIME_PORT/127.0.0.1:${ALT_PORT}; # ZERO_DOWNTIME_PORT/" "$NGINX_CONF_PATH"
+        ;;
+    *)
+        echo "Uso: $0 <main|alt>" >&2
+        exit 1
+        ;;
+esac
+
+nginx -t
+nginx -s reload

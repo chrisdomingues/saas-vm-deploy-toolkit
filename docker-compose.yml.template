@@ -1,0 +1,59 @@
+# Layout base (bind mounts para o nginx do host ler static/media diretamente,
+# sem passar pelo gunicorn), com limites de recursos pensados para uma
+# e2-micro (1 vCPU, 1GB RAM) da free tier da GCP.
+#
+# Porquê mem_limit/cpus e não deploy.resources.limits: o "docker compose" fora
+# de modo swarm IGNORA deploy.resources.limits — só os campos legacy v2
+# (mem_limit, cpus) têm efeito real fora do swarm. 350m + 400m = 750MB deixa
+# margem para o host + nginx + cron + o swap de 2GB (ver bootstrap-vm.sh).
+#
+# Renderizado por ./configure-project.sh — não editar à mão os placeholders
+# <...> aqui, correr o wizard.
+
+services:
+  db:
+    image: postgres:15.5
+    restart: unless-stopped
+    mem_limit: 350m
+    cpus: 0.4
+    env_file: .env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    image: <REGION>-docker.pkg.dev/<IMAGE_GCP_PROJECT_ID>/<ARTIFACT_REPO>/<COMPONENT>:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    mem_limit: 400m
+    cpus: 0.5
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:<APP_PORT>:8000"
+    volumes:
+      - ./static:/app/static
+      - ./media:/app/media
+      - ./secrets:/run/secrets:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py collectstatic --noinput &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1 --threads 8 --timeout 60"
+
+volumes:
+  postgres_data:

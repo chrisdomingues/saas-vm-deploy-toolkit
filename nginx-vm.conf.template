@@ -1,0 +1,111 @@
+# Reverse proxy do host da VM para o container Django (gunicorn), otimizado para
+# free tier: gzip, cache de estáticos/media, headers de segurança, real IP da
+# Cloudflare. Renderizado por ./configure-project.sh (não editar à mão os
+# placeholders <...> aqui — correr o wizard).
+#
+# Pressupõe:
+#  - Cloudflare à frente do domínio, em modo SSL/TLS "Full (strict)" — por
+#    isso este server também serve 443 com o Cloudflare Origin Certificate,
+#    não só 80.
+#  - staticfiles/media servidos por bind mount do docker-compose, lidos
+#    diretamente pelo nginx do host (não passam pelo gunicorn).
+#  - O marcador "ZERO_DOWNTIME_PORT" na linha do proxy_pass é o que
+#    nginx-flip.sh troca entre <APP_PORT> e <APP_PORT_ALT> durante o
+#    blue-green deploy — não reformatar essa linha.
+
+# Real IP do cliente a partir do proxy da Cloudflare (senão os logs/rate-limit
+# veem sempre o IP da Cloudflare, não o do utilizador). Lista de ranges IPv4:
+# https://www.cloudflare.com/ips-v4 — atualizar se a Cloudflare publicar novos
+# ranges (raro, mas acontece).
+set_real_ip_from 173.245.48.0/20;
+set_real_ip_from 103.21.244.0/22;
+set_real_ip_from 103.22.200.0/22;
+set_real_ip_from 103.31.4.0/22;
+set_real_ip_from 141.101.64.0/18;
+set_real_ip_from 108.162.192.0/18;
+set_real_ip_from 190.93.240.0/20;
+set_real_ip_from 188.114.96.0/20;
+set_real_ip_from 197.234.240.0/22;
+set_real_ip_from 198.41.128.0/17;
+set_real_ip_from 162.158.0.0/15;
+set_real_ip_from 104.16.0.0/13;
+set_real_ip_from 104.24.0.0/14;
+set_real_ip_from 172.64.0.0/13;
+set_real_ip_from 131.0.72.0/22;
+real_ip_header CF-Connecting-IP;
+
+# Rate limiting opcional para endpoints sensíveis (login, webhooks). Fica
+# definido aqui mas só tem efeito onde for referenciado com "limit_req zone=..."
+# num location abaixo — comentado por omissão, ativar conforme necessário.
+limit_req_zone $binary_remote_addr zone=<PROJECT>_login:10m rate=5r/m;
+
+server {
+    listen 80;
+    server_name <DOMAIN>;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name <DOMAIN>;
+
+    # Cloudflare Origin Certificate (grátis, 15 anos). Não é um certificado
+    # público válido fora da Cloudflare, mas é suficiente porque o browser
+    # nunca fala diretamente com esta VM.
+    ssl_certificate     /etc/nginx/ssl/<PROJECT>-origin.pem;
+    ssl_certificate_key /etc/nginx/ssl/<PROJECT>-origin.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 10M;
+
+    # gzip para reduzir bytes transferidos — texto/JSON/JS/CSS comprime bem,
+    # binário (imagens/PDFs) não compensa e já vem comprimido.
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 256;
+    gzip_comp_level 5;
+    gzip_types text/plain text/css text/xml application/json application/javascript
+               application/xml+rss image/svg+xml font/woff2;
+
+    # Headers de segurança básicos.
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Estáticos: hash no nome do ficheiro (collectstatic com ManifestStaticFilesStorage)
+    # -> cache imutável de longa duração. Se não usares hashing no nome, reduzir
+    # para 7d e tirar o "immutable".
+    location /static/ {
+        alias <STATIC_DIR>/;
+        expires 30d;
+        add_header Cache-Control "public, max-age=2592000, immutable";
+        access_log off;
+    }
+
+    # Media: conteúdo de utilizador, pode mudar sem o nome do ficheiro mudar
+    # -> cache mais curta que estáticos.
+    location /media/ {
+        alias <MEDIA_DIR>/;
+        expires 7d;
+        add_header Cache-Control "public, max-age=604800";
+        access_log off;
+    }
+
+    # Exemplo de rate limiting num endpoint sensível — ajustar o path real do
+    # projeto e descomentar se fizer sentido:
+    # location /api/v1/auth/login/ {
+    #     limit_req zone=<PROJECT>_login burst=10 nodelay;
+    #     proxy_pass http://127.0.0.1:<APP_PORT>; # ZERO_DOWNTIME_PORT
+    #     include /etc/nginx/conf.d/<PROJECT>-proxy-headers.inc;
+    # }
+
+    location / {
+        proxy_pass http://127.0.0.1:<APP_PORT>; # ZERO_DOWNTIME_PORT
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;   # necessário para SECURE_PROXY_SSL_HEADER no Django
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+    }
+}
