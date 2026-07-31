@@ -20,7 +20,7 @@ Numa VM Ubuntu já criada (ver o runbook para a criação da VM em si — zona,
 IP estático, imagem):
 
 ```bash
-git clone https://github.com/<user>/saas-vm-deploy-toolkit.git ~/<projeto>-setup
+git clone https://github.com/chrisdomingues/saas-vm-deploy-toolkit.git ~/<projeto>-setup
 cd ~/<projeto>-setup
 
 # 1. Uma vez por VM (salta se já vier de uma imagem dourada pré-configurada)
