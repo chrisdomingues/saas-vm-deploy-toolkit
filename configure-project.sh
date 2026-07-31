@@ -126,6 +126,34 @@ chmod 600 "$PROJECT_DIR/.env"
 # chaves, todos os valores em branco. Linhas de comentário/vazias mantêm-se.
 sed -E 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1=/' "$PROJECT_DIR/.env" > "$PROJECT_DIR/.env.example"
 
+echo "=== A garantir certificado TLS de origem (temporário, se ainda não existir) ==="
+# nginx-vm.conf.template já espera um certificado em /etc/nginx/ssl/ (o
+# Cloudflare Origin Certificate, configurado à mão na secção 8 do runbook,
+# depois de teres o domínio na Cloudflare). Sem ISTO agora, "nginx -t" a
+# seguir falha logo — mesmo antes de teres chegado à Cloudflare. Gera-se aqui
+# um self-signed temporário só para o nginx conseguir arrancar; os caminhos
+# de ficheiro são os mesmos que a secção 8 usa, por isso substituir pelo
+# certificado real mais tarde é só sobrescrever o conteúdo e recarregar o
+# nginx — nunca é preciso voltar a mexer na config.
+CERT_PATH="/etc/nginx/ssl/${PROJECT}-origin.pem"
+KEY_PATH="/etc/nginx/ssl/${PROJECT}-origin.key"
+if sudo test -f "$CERT_PATH" && sudo test -f "$KEY_PATH"; then
+    echo "Certificado já existe em ${CERT_PATH} — a manter."
+else
+    echo "Nenhum certificado encontrado — a gerar um self-signed temporário."
+    echo "IMPORTANTE: substituir por um Cloudflare Origin Certificate real antes"
+    echo "de ativar 'Full (strict)' na Cloudflare (ver gcp-vm-deploy.md secção 8)."
+    tmp_key="$(mktemp)"
+    tmp_cert="$(mktemp)"
+    openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+        -keyout "$tmp_key" -out "$tmp_cert" \
+        -subj "/CN=${VALUES[DOMAIN]}" 2>/dev/null
+    sudo mkdir -p /etc/nginx/ssl
+    sudo install -m 0600 -o root -g root "$tmp_key" "$KEY_PATH"
+    sudo install -m 0644 -o root -g root "$tmp_cert" "$CERT_PATH"
+    rm -f "$tmp_key" "$tmp_cert"
+fi
+
 echo "=== A gerar a config de nginx ==="
 tmp="$(render "$SCRIPT_DIR/nginx-vm.conf.template")"
 sudo install -m 0644 -o root -g root "$tmp" "/etc/nginx/conf.d/${PROJECT}.conf"
@@ -191,6 +219,10 @@ echo "    (<comando-django-1>, <comando-django-2>) — são específicos deste S
 echo
 echo "Falta colocar, se este projeto usar Vertex AI:"
 echo "  - ${PROJECT_DIR}/secrets/vertex.json"
+echo
+echo "Certificado TLS: self-signed TEMPORÁRIO em /etc/nginx/ssl/${PROJECT}-origin.{pem,key}"
+echo "  (a menos que já existisse um real) — substituir pelo Cloudflare Origin"
+echo "  Certificate antes de ativar 'Full (strict)' na Cloudflare (secção 8)."
 echo
 echo "Próximo passo — o MESMO comando para o primeiro arranque e para todos"
 echo "os releases seguintes:"
