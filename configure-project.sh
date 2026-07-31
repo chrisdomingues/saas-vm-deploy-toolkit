@@ -63,13 +63,24 @@ if [ "$RECONFIGURE" -eq 0 ] && [ -f "$CONF_FILE" ]; then
     echo "(usa --reconfigure para perguntar tudo de novo)"
     # shellcheck disable=SC1090
     source "$CONF_FILE"
-    for key in PROJECT DOMAIN GCP_PROJECT_ID IMAGE_GCP_PROJECT_ID ARTIFACT_REPO \
+    for key in PROJECT DOMAIN ROOT_DOMAIN GCP_PROJECT_ID IMAGE_GCP_PROJECT_ID ARTIFACT_REPO \
                COMPONENT REGION APP_PORT APP_PORT_ALT HEALTH_PATH SERVICE_NAME \
                BACKUP_BUCKET POSTGRES_PASSWORD SECRET_KEY; do
         VALUES["$key"]="${!key}"
     done
 else
-    ask DOMAIN "Domínio (ex: app.vitrina.pt)"
+    ask DOMAIN "Domínio desta API (ex: api.vitrina.pt)"
+
+    # Palpite do domínio raiz: tira o primeiro label se houver mais que 2
+    # (api.vitrina.pt -> vitrina.pt). Heurística simples, por isso é sempre
+    # confirmável/corrigível a seguir — não tenta acertar TLDs compostos
+    # (.com.pt, .co.uk, etc.) sozinha.
+    _root_guess="${VALUES[DOMAIN]}"
+    if [[ "$_root_guess" == *.*.* ]]; then
+        _root_guess="${_root_guess#*.}"
+    fi
+    ask ROOT_DOMAIN "Domínio raiz (cobre api./app./backoffice./etc. e o domínio nu)" "$_root_guess"
+
     ask GCP_PROJECT_ID "GCP project id da VM"
     ask IMAGE_GCP_PROJECT_ID "GCP project id onde está a imagem no Artifact Registry" "${VALUES[GCP_PROJECT_ID]}"
     ask ARTIFACT_REPO "Nome do repositório Artifact Registry" "docker-registry"
@@ -191,6 +202,7 @@ echo "=== A gravar configuração para reexecuções futuras ==="
 {
     echo "PROJECT=${VALUES[PROJECT]}"
     echo "DOMAIN=${VALUES[DOMAIN]}"
+    echo "ROOT_DOMAIN=${VALUES[ROOT_DOMAIN]}"
     echo "GCP_PROJECT_ID=${VALUES[GCP_PROJECT_ID]}"
     echo "IMAGE_GCP_PROJECT_ID=${VALUES[IMAGE_GCP_PROJECT_ID]}"
     echo "ARTIFACT_REPO=${VALUES[ARTIFACT_REPO]}"
